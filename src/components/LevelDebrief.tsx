@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import type { LevelResult } from "../game/campaign";
+import { Icon } from "./Icon";
 
 function Star({ lit, delay }: { lit: boolean; delay: number }) {
   return (
-    <svg className={`debrief-star ${lit ? "lit" : ""}`} style={{ animationDelay: `${delay}ms` }} width="46" height="46" viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M12 2.6l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.4l-5.9 3.3 1.3-6.6L2.5 9.5l6.6-.8z" fill={lit ? "currentColor" : "none"} stroke="currentColor" strokeWidth=".9" strokeLinejoin="round" />
-    </svg>
+    <Icon name={lit ? "starLit" : "star"} size={46} className={`debrief-star ${lit ? "lit" : ""}`} style={{ animationDelay: `${delay}ms` }} />
   );
 }
 
