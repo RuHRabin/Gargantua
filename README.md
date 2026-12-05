@@ -10,7 +10,7 @@ The black hole is rendered in a fragment shader that ray-marches light paths thr
 
 The campaign has 15 chapters, each with objectives and up to three stars. It also pulls in real data: NASA's Astronomy Picture of the Day and today's near-Earth asteroids.
 
-![Flying the ship near the black hole, with the lensed accretion disk bending around it](.github/flight.webp)
+![Gargantua in flight on level 1 of 15, with ship systems on the left, a gravitational clock ratio of 1.02 and the black hole in the centre](.github/flight.webp)
 
 ## Controls
 
