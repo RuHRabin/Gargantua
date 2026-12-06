@@ -49,7 +49,7 @@ Pushing to `main` builds the site and publishes it to GitHub Pages through `.git
 
 ## Author
 
-Made by **Rakib Ul Hasan Rabin** ([ruhrbin.site](https://ruhrbin.site), [@RuHRabin](https://x.com/RuHRabin)). Want interactive 3D like this for your own site? See the [services](https://ruhrbin.site/#services).
+Made by **Rakib Ul Hasan Rabin** ([ruhrbin.site](https://ruhrbin.site), [GitHub](https://github.com/RuHRabin), [X](https://x.com/RuHRabin)).
 
 ## Disclaimer
 

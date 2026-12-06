@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, type ReactNode } from "react";
+import { Icon } from "./Icon";
 
 export function Dialog({ title, eyebrow, onClose, children, wide = false }: {
   title: string; eyebrow: string; onClose: () => void; children: ReactNode; wide?: boolean;
@@ -34,7 +35,7 @@ export function Dialog({ title, eyebrow, onClose, children, wide = false }: {
         <header className="dialog-header">
           <div><p className="micro-label">{eyebrow}</p><h2 id={titleId}>{title}</h2></div>
           <button className="close-button" onClick={onClose} aria-label="Close dialog">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2"><path d="m6 6 12 12M18 6 6 18" /></svg>
+            <Icon name="close" size={22} />
           </button>
         </header>
         {children}

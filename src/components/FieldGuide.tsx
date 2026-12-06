@@ -3,6 +3,7 @@ import { LESSONS, LESSON_BY_ID } from "../game/learning";
 import type { SavedProgress } from "../game/progress";
 import { Dialog } from "./Dialog";
 import { LessonDiagram } from "./LessonDiagram";
+import { Icon } from "./Icon";
 
 export function FieldGuide({ initialId, progress, onClose, onMaster }: {
   initialId: string; progress: SavedProgress; onClose: () => void; onMaster: (id: string) => void;
@@ -26,7 +27,7 @@ export function FieldGuide({ initialId, progress, onClose, onMaster }: {
       <div className="guide-layout">
         <aside className="guide-sidebar">
           <label className="guide-search"><span className="sr-only">Search science subjects</span>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="10" cy="10" r="6" /><path d="m15 15 5 5" /></svg>
+            <Icon name="search" size={16} />
             <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a subject..." />
           </label>
           <div className="guide-filters" aria-label="Filter subjects">{["All", "Physics", "Objects", "Fiction"].map((item) =>
@@ -36,7 +37,7 @@ export function FieldGuide({ initialId, progress, onClose, onMaster }: {
             {filtered.map((entry, index) => <button key={entry.id} className={`subject-row ${selected === entry.id ? "selected" : ""}`} onClick={() => setSelected(entry.id)} aria-current={selected === entry.id ? "true" : undefined}>
               <span className="subject-number">{String(index + 1).padStart(2, "0")}</span>
               <span><strong>{entry.name}</strong><small>{entry.category}{progress.discoveries.includes(entry.id) ? " / Observed" : ""}</small></span>
-              <span className="subject-status" aria-label={progress.mastered.includes(entry.id) ? "Quiz mastered" : "Read subject"}>{progress.mastered.includes(entry.id) ? <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor"><path d="m4 10 4 4 8-9" /></svg> : "+"}</span>
+              <span className="subject-status" aria-label={progress.mastered.includes(entry.id) ? "Quiz mastered" : "Read subject"}>{progress.mastered.includes(entry.id) ? <Icon name="check" size={15} /> : "+"}</span>
             </button>)}
             {!filtered.length && <p className="empty-search">No matching subjects. Try "gravity" or "planet".</p>}
           </div>

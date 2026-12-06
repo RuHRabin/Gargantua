@@ -3,16 +3,40 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Gargantua</title>
-    <meta name="description" content="Explore Gargantua, an interactive space expedition. Fly five science missions, discover the names of cosmic objects, and learn the physics behind the journey." />
+    <title>Gargantua: A Gravity Odyssey – black-hole physics game in your browser</title>
+    <meta name="description" content="Gargantua is a free browser game about black-hole physics. Fly a ship around a black hole whose bent light is computed for every pixel, across 15 chapters, learn gravity, orbits and time dilation, and get back before Earth runs out of time." />
+    <meta name="author" content="Rakib Ul Hasan Rabin" />
+    <meta name="robots" content="index,follow,max-image-preview:large" />
+    <link rel="canonical" href="https://ruhrbin.site/Gargantua/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Gargantua" />
+    <meta property="og:title" content="Gargantua: A Gravity Odyssey" />
+    <meta property="og:description" content="Fly around a black hole and learn the physics of gravity, orbits and time dilation. Free, in your browser." />
+    <meta property="og:url" content="https://ruhrbin.site/Gargantua/" />
+    <meta property="og:image" content="https://ruhrbin.site/Gargantua/og.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Gargantua title screen: a black hole with a glowing, lensed accretion disk under the game's title" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://ruhrbin.site/Gargantua/og.jpg" />
+    <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"VideoGame","@id":"https://ruhrbin.site/Gargantua/#game","name":"Gargantua: A Gravity Odyssey","url":"https://ruhrbin.site/Gargantua/","description":"Gargantua is a free browser game about black-hole physics. Fly a ship around a black hole whose bent light is computed for every pixel, across 15 chapters, learn gravity, orbits and time dilation, and get back before Earth runs out of time.","image":"https://ruhrbin.site/Gargantua/og.jpg","genre":["Space flight","Educational","Science"],"gamePlatform":"Web browser","applicationCategory":"GameApplication","operatingSystem":"Any (web browser)","inLanguage":"en","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"author":{"@id":"https://ruhrbin.site/#person"},"creator":{"@id":"https://ruhrbin.site/#person"},"codeRepository":"https://github.com/RuHRabin/Gargantua","license":"https://opensource.org/licenses/MIT","keywords":"black hole game, gravitational lensing, time dilation, Interstellar inspired, three.js, WebGL, physics education"},{"@type":"Person","@id":"https://ruhrbin.site/#person","name":"Rakib Ul Hasan Rabin","alternateName":"RuH Rabin","url":"https://ruhrbin.site/","jobTitle":"Python & Web Developer, AI Builder","sameAs":["https://github.com/RuHRabin","https://x.com/RuHRabin"]}]}</script>
     <meta name="theme-color" content="#080d11" />
-    <link rel="icon" href="https://raw.githubusercontent.com/RuHRabin/Gargantua/refs/heads/main/public/favicon.ico" />
+    <link rel="icon" href="https://ruhrbin.site/Gargantua/favicon.ico" sizes="any" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@200;300;400;500&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet" />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- shown until the game loads, and to search engines and AI crawlers that do not run JavaScript -->
+      <main style="max-width:640px;margin:15vh auto;padding:0 24px;color:#d9d6c9;font:16px/1.6 system-ui,sans-serif">
+        <h1>Gargantua: A Gravity Odyssey</h1>
+        <p>A free browser game about black-hole physics. Fly a small ship around the black hole Gargantua, collect data and get back to the Endurance before Earth runs out of time.</p>
+        <p>The black hole is drawn by a shader that bends light for every pixel. The campaign has 15 chapters with up to three stars each, a field guide that explains gravity, orbits and time dilation, and live NASA data. Music and sound are synthesized in the browser.</p>
+        <p>Made by <a style="color:#e8c67e" href="https://ruhrbin.site/">Rakib Ul Hasan Rabin</a>. Source code on <a style="color:#e8c67e" href="https://github.com/RuHRabin/Gargantua">GitHub</a>.</p>
+      </main>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
