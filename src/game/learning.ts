@@ -89,7 +89,7 @@ export const LESSONS: Lesson[] = [
     id: "lensing", name: "Gravitational lensing", category: "Physics", kicker: "Spacetime changes the path",
     summary: "One disk can appear above and below itself.",
     explanation: "Mass curves spacetime, and light follows that curved geometry. A black hole can bend light from the far side of its disk toward you, creating apparent arches above and below the dark shadow. These are distorted views of the same disk, not two extra disks.",
-    inGame: "The raymarching shader numerically bends light paths. The bright side of the disk also hints at relativistic beaming, but the beaming model is simplified.",
+    inGame: "The game solves the Schwarzschild light-path equation for your exact distance every frame, and every pixel follows one of those paths. The bright side of the disk also hints at relativistic beaming, but the beaming model is simplified.",
     diagram: "hole", source: anatomy,
     quiz: { question: "Why does the disk seem to arch above the black hole?", answers: ["There is a second disk", "Gravity bends light from the far side", "The disk is reflected by a solid surface"], correct: 1, explanation: "Gravitational lensing redirects light from the far side of the same disk." },
   },

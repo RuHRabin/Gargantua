@@ -31,7 +31,7 @@ function readPreferences() {
     const value = JSON.parse(localStorage.getItem("gargantua.preferences") ?? "{}");
     return {
       quality: (["auto", "eco", "cinematic"].includes(value.quality) ? value.quality
-        : window.matchMedia("(pointer: coarse)").matches ? "eco" : "auto") as QualityMode,
+        : "auto") as QualityMode,
       humor: typeof value.humor === "number" && Number.isFinite(value.humor) ? Math.max(0, Math.min(100, value.humor)) : 75,
       muted: value.muted === true,
       tilt: value.tilt === true,
@@ -97,7 +97,7 @@ export default function App() {
     let engine: Engine | null = null;
     // Deferring one frame avoids constructing two WebGL scenes under React StrictMode.
     const frame = requestAnimationFrame(() => {
-      void import("./game/Engine").then(({ Engine: GameEngine }) => {
+      void Promise.all([import("./game/Engine"), import("./game/assets").then((module) => module.loadAssets())]).then(([{ Engine: GameEngine }, assets]) => {
         if (cancelled || !canvasRef.current || !markerRef.current) return;
         const onEvent = (event: EngineEvent) => {
           if (cancelled) return;
@@ -153,9 +153,8 @@ export default function App() {
           }
         };
         try {
-          engine = new GameEngine(canvasRef.current, markerRef.current, telemetry.publish, onEvent);
+          engine = new GameEngine(canvasRef.current, markerRef.current, assets, preferencesRef.current.quality, telemetry.publish, onEvent);
           engineRef.current = engine;
-          engine.setQuality(preferencesRef.current.quality);
           engine.setHumor(preferencesRef.current.humor);
           engine.setMuted(preferencesRef.current.muted);
           engine.setTiltOptions(preferencesRef.current.tiltSensitivity, preferencesRef.current.tiltInvert);
