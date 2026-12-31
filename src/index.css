@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+@font-face { font-family: "Montserrat"; font-weight: 100 900; font-display: swap; src: url("./assets/fonts/montserrat-latin-wght-normal.woff2") format("woff2"); }
+@font-face { font-family: "Space Mono"; font-weight: 400; font-display: swap; src: url("./assets/fonts/space-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Space Mono"; font-weight: 700; font-display: swap; src: url("./assets/fonts/space-mono-latin-700-normal.woff2") format("woff2"); }
+
 @theme {
   --font-display: "Montserrat", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Space Mono", ui-monospace, monospace;
@@ -83,7 +87,7 @@ button, a, input, select { -webkit-tap-highlight-color: transparent; }
 .hero-eyebrow { display: flex; align-items: center; gap: 15px; color: #c7b08d; font: 9px var(--font-mono); letter-spacing: .34em; text-transform: uppercase; }
 .hero-eyebrow span { width: 22px; height: 1px; background: #b79b6c77; }
 .hero-title { margin: 24px -.24em 0 0; font: 200 clamp(52px, 8.5vw, 138px)/1.18 var(--font-display); text-transform: uppercase; letter-spacing: .24em; color: #eeeae1; text-shadow: 0 0 50px #070a0fb0, 0 1px 5px #000; animation: brandArrival 2s cubic-bezier(.2,.65,.2,1) both; }
-.hero-description { margin: 25px 0 0; font-size: clamp(17px, 1.55vw, 24px); line-height: 1.8; font-weight: 300; letter-spacing: .04em; color: #d8d9d1; text-shadow: 0 2px 20px #000; }
+.hero-description { margin: 25px 0 0; font-size: clamp(17px, 1.55vw, 24px); line-height: 1.8; font-weight: 300; letter-spacing: .04em; color: #ecebe2; text-shadow: 0 1px 2px #000, 0 0 8px #000c, 0 0 26px #000; }
 .hero-actions { margin-top: 36px; display: flex; align-items: center; gap: 27px; pointer-events: auto; }
 .primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 28px; min-height: 49px; border: 1px solid #d7c49f80; background: #cbbb8b12; color: #ece2ce; padding: 0 25px; font: 10px var(--font-mono); letter-spacing: .15em; text-transform: uppercase; transition: background .25s, color .25s, border-color .25s; }
 .primary-button:hover:not(:disabled) { color: #fbf0da; background: #c7a36723; border-color: #dab780; }

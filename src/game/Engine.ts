@@ -1,20 +1,16 @@
 import * as THREE from "three";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { bhFragment, compositeFragment, quadVertex, wormholeFragment, wormholeVertex } from "./blackHoleShader";
 import { CosmicAudio } from "./audio";
+import { loadPlanet, type Assets, type PlanetName } from "./assets";
+import { GeodesicTable } from "./geodesics";
+import { materialsFor } from "./models";
+import { PostFx } from "./postfx";
 import { Campaign, MISSIONS, type CampaignSnapshot, type LevelResult } from "./campaign";
 import { HazardField, type HazardEvent } from "./hazards";
 import { BEARING_COUNT, RING_EDGES, SECTOR_COUNT, locateSector, sectorId, type SectorLocation } from "./exploration";
 import { LESSON_BY_ID } from "./learning";
 import { TiltController, type TiltSensitivity, type TiltStatus } from "./tilt";
-import {
-  makeDecalTexture,
-  makeDiskTexture,
-  makeGlowTexture,
-  makeHullTexture,
-  makePlanetTexture,
-  makeStarTexture,
-} from "./textures";
+import { makeDecalTexture, makeGlowTexture } from "./textures";
 
 export interface HudState {
   earthYears: number;
@@ -140,48 +136,11 @@ const _v3 = new THREE.Vector3();
 const _q1 = new THREE.Quaternion();
 const _m1 = new THREE.Matrix4();
 const _euler = new THREE.Euler();
-const _scale = new THREE.Vector3(1, 1, 1);
 const _steer = new THREE.Vector3();
+const _size = new THREE.Vector2();
 const _destination = new THREE.Vector3();
 const _q2 = new THREE.Quaternion();
 const _vz = new THREE.Vector3(0, 0, 1);
-
-function mat(pos: [number, number, number], rot: [number, number, number] = [0, 0, 0], scl: [number, number, number] = [1, 1, 1]) {
-  return new THREE.Matrix4().compose(
-    _v1.set(pos[0], pos[1], pos[2]),
-    _q1.setFromEuler(_euler.set(rot[0], rot[1], rot[2])),
-    _v2.set(scl[0], scl[1], scl[2])
-  );
-}
-
-/** Collects primitives per material and merges them, so a whole spacecraft costs a handful of draw calls. */
-class PartSet {
-  private map = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  add(geo: THREE.BufferGeometry, material: THREE.Material, matrix?: THREE.Matrix4) {
-    let g = geo;
-    if (matrix) g = g.applyMatrix4(matrix);
-    if (g.index) {
-      const n = g.toNonIndexed();
-      g.dispose();
-      g = n;
-    }
-    if (!g.getAttribute("uv")) {
-      g.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(g.getAttribute("position").count * 2), 2));
-    }
-    const list = this.map.get(material);
-    if (list) list.push(g);
-    else this.map.set(material, [g]);
-  }
-  build(parent: THREE.Object3D) {
-    this.map.forEach((geos, material) => {
-      const merged = geos.length === 1 ? geos[0] : mergeGeometries(geos, false);
-      if (!merged) return;
-      if (geos.length > 1) geos.forEach((g) => g.dispose());
-      parent.add(new THREE.Mesh(merged, material));
-    });
-    this.map.clear();
-  }
-}
 
 export class Engine {
   canvas: HTMLCanvasElement;
@@ -202,9 +161,11 @@ export class Engine {
   compMat: THREE.ShaderMaterial;
   bhTarget: THREE.WebGLRenderTarget;
 
-  starTex = makeStarTexture();
-  diskTex = makeDiskTexture();
-  hullTex = makeHullTexture();
+  geodesics = new GeodesicTable();
+  fx: PostFx;
+  disk: THREE.WebGLRenderTarget;
+  environment!: THREE.WebGLRenderTarget;
+  shadowMask!: THREE.Mesh;
   glowGold = makeGlowTexture("rgba(255,250,230,1)", "rgba(255,170,70,0.55)");
   glowBlue = makeGlowTexture("rgba(230,245,255,1)", "rgba(90,170,255,0.55)");
 
@@ -219,20 +180,21 @@ export class Engine {
   audioTimer = 0;
   visualDirty = true;
   disposed = false;
+  started = false;
   ready: Promise<void>;
   campaign = new Campaign();
   discoveries = new Set<string>();
 
   // adaptive quality
-  renderScale = 0.56;
-  quality = 1;
+  readonly touchDevice = window.matchMedia("(pointer: coarse)").matches;
+  renderScale = 1;
+  pixelRatio = 1;
   qualityMode: QualityMode = "auto";
   frameAcc = 0;
   frameCount = 0;
   fps = 60;
-  targetPixels = 750000;
+  targetPixels = 2600000;
   stableWindows = 0;
-  cinematicTimer = 0;
 
   // ship state
   ship = new THREE.Group();
@@ -244,6 +206,7 @@ export class Engine {
   arrayPivots: THREE.Group[] = [];
   arrayPanels: THREE.Mesh[] = [];
   shipStrobe!: THREE.Sprite;
+  palette!: Record<string, THREE.Material>;
   scoopField!: THREE.Mesh;
 
   pos = new THREE.Vector3();
@@ -360,6 +323,8 @@ export class Engine {
   constructor(
     canvas: HTMLCanvasElement,
     markerLayer: HTMLElement,
+    private assets: Assets,
+    quality: QualityMode,
     onHud: (s: HudState) => void,
     onEvent: (e: EngineEvent) => void
   ) {
@@ -369,11 +334,7 @@ export class Engine {
     this.onEvent = onEvent;
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance", stencil: false });
-    // Phones and tablets: native-resolution lensing is the most expensive thing on screen,
-    // so touch devices render at 1x and start from a smaller internal buffer.
-    const touchDevice = window.matchMedia("(pointer: coarse)").matches;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, touchDevice ? 1 : 1.25));
-    if (touchDevice) { this.renderScale = 0.42; this.targetPixels = 420000; }
+    this.hidden = document.hidden;
     this.renderer.autoClear = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -383,7 +344,11 @@ export class Engine {
     this.camera.position.set(0, 3, 28);
     this.scene.add(this.camera);
 
+    this.fx = new PostFx(this.renderer);
+    this.disk = this.fx.bakeDisk();
+    this.buildEnvironment();
     this.bhTarget = new THREE.WebGLRenderTarget(2, 2, {
+      type: this.fx.type,
       depthBuffer: false,
       stencilBuffer: false,
       minFilter: THREE.LinearFilter,
@@ -399,10 +364,10 @@ export class Engine {
         uCamMat: { value: new THREE.Matrix4() },
         uTanHalfFov: { value: Math.tan(THREE.MathUtils.degToRad(30)) },
         uAspect: { value: 1 },
-        uSteps: { value: 220 },
-        uDiskBoost: { value: 1 },
-        uStars: { value: this.starTex },
-        uDisk: { value: this.diskTex },
+        uCritical: { value: 0 },
+        uTable: { value: this.geodesics.texture },
+        uSky: { value: assets.sky },
+        uDisk: { value: this.disk.texture },
       },
       depthWrite: false,
       depthTest: false,
@@ -412,6 +377,7 @@ export class Engine {
       fragmentShader: compositeFragment,
       uniforms: {
         uTex: { value: this.bhTarget.texture },
+        uBloom: { value: this.fx.glow },
         uTime: { value: 0 },
         uAspect: { value: 1 },
         uWarp: { value: 0 },
@@ -438,20 +404,31 @@ export class Engine {
     this.buildTrail();
     this.buildTesseract();
     this.buildBurstPool();
-    this.hazards = new HazardField(this.scene, this.glowGold, this.glowBlue);
+    this.hazards = new HazardField(this.scene, assets.models.rock, this.glowGold, this.glowBlue);
 
     this.markerEnd = this.makeMarker("ENDURANCE", "#e8e4dc");
     this.markerOrb = this.makeMarker("QUANTA", "#ffc27a");
     this.markerHole = this.makeMarker("WORMHOLE", "#8fd0ff");
     this.markerTarget = this.makeMarker("TARGET", "#b5dfff");
 
+    for (const texture of [assets.sky, assets.hull]) this.renderer.initTexture(texture);
     this.ready = Promise.all([
       this.renderer.compileAsync(this.bgScene, this.quadCam),
       this.renderer.compileAsync(this.compScene, this.quadCam),
       this.renderer.compileAsync(this.scene, this.camera),
       this.renderer.compileAsync(this.tessScene, this.camera),
-    ]).then(() => undefined);
+      this.fx.compile(),
+    ]).then(() => {
+      if (this.disposed) return;
+      // Drawing any earlier would make the browser block on shaders it is still compiling in the background.
+      this.started = true;
+      this.last = performance.now();
+      if (!this.hidden) this.raf = requestAnimationFrame(this.loop);
+      void this.loadPlanets();
+      if (!this.audio.muted) void this.audio.prepare();
+    });
 
+    this.setQuality(quality);
     this.resize();
     window.addEventListener("resize", this.resize);
     window.addEventListener("keydown", this.onKeyDown);
@@ -462,82 +439,97 @@ export class Engine {
     window.addEventListener("contextmenu", this.onContextMenu);
     window.addEventListener("blur", this.onBlur);
     document.addEventListener("visibilitychange", this.onVisibility);
-    this.raf = requestAnimationFrame(this.loop);
   }
 
   // ---------------- construction ----------------
   buildLights() {
-    const disk = new THREE.PointLight(0xffc48a, 3.4, 0, 0);
-    this.scene.add(disk);
-    this.scene.add(new THREE.AmbientLight(0x404858, 0.65));
-    const rim = new THREE.DirectionalLight(0x9fb8ff, 0.55);
-    rim.position.set(-10, 20, -30);
-    this.scene.add(rim);
+    // The disk is the sun here: warm, bright and always at the origin.
+    this.scene.add(new THREE.PointLight(0xffc995, 4.2, 0, 0));
+    this.scene.add(new THREE.AmbientLight(0x5a6a88, 0.12));
+    // Starlight from behind the camera, just enough to read the ship when it is backlit.
+    const fill = new THREE.DirectionalLight(0xb4c8ee, 1.2);
+    fill.position.set(-3, 5, 4);
+    this.camera.add(fill, fill.target);
+    fill.target.position.set(0, 0, -4);
+
+    // Things on the far side of the hole must not show through its shadow. This disc stands in the hole's plane,
+    // facing the camera, and writes depth only.
+    this.shadowMask = new THREE.Mesh(new THREE.CircleGeometry(1, 64), new THREE.MeshBasicMaterial({ colorWrite: false }));
+    this.shadowMask.renderOrder = -10;
+    this.shadowMask.frustumCulled = false;
+    this.scene.add(this.shadowMask);
+  }
+
+  /** What polished metal reflects: a long hot band ahead of it and faint starlight everywhere else. */
+  buildEnvironment() {
+    const room = new THREE.Scene();
+    const glow = (color: number, power: number, w: number, h: number, x: number, y: number, z: number) => {
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(color).multiplyScalar(power), side: THREE.DoubleSide }));
+      mesh.position.set(x, y, z);
+      mesh.lookAt(0, 0, 0);
+      room.add(mesh);
+    };
+    room.background = new THREE.Color(0x05070c);
+    glow(0xffb06a, 9, 15, 0.9, 0, 0, -9);
+    glow(0xffe2c0, 16, 5, 1.6, 0, 0.4, -9);
+    glow(0x6c86c4, 0.7, 14, 7, -5, 9, 4);
+    glow(0x7a6a80, 0.35, 16, 5, 6, -8, 3);
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.environment = pmrem.fromScene(room, 0.02, 0.1, 40, { size: 64 });
+    pmrem.dispose();
+    room.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } });
+    this.scene.environment = this.environment.texture;
+    this.scene.environmentIntensity = 0.9;
+  }
+
+  /** Turn the reflections so the bright band stays where the disk is, seen from `from`. */
+  aimEnvironment(from: THREE.Vector3) {
+    this.scene.environmentRotation.set(0, Math.atan2(from.x, from.z), 0);
+  }
+
+  /** One palette for every craft, so the whole fleet shares a handful of shader programs. */
+  buildPalette() {
+    const std = (options: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ vertexColors: true, ...options });
+    const tiles = { map: this.assets.hull };
+    return {
+      hull: std({ ...tiles, color: 0xdedad0, metalness: 0.12, roughness: 0.56 }),
+      dark: std({ ...tiles, color: 0x34373d, metalness: 0.35, roughness: 0.5 }),
+      glass: std({ color: 0x06080b, metalness: 0.1, roughness: 0.05, envMapIntensity: 1.6 }),
+      metal: std({ color: 0x9a958c, metalness: 0.95, roughness: 0.34 }),
+      foil: std({ color: 0xc08a4c, metalness: 0.92, roughness: 0.36 }),
+      solar: std({ color: 0x0d2140, metalness: 0.55, roughness: 0.18, emissive: 0x06101f }),
+      light: std({ color: 0x000000, emissive: 0xffd9a0, emissiveIntensity: 2.2 }),
+    } satisfies Record<string, THREE.Material>;
+  }
+
+  async loadPlanets() {
+    await Promise.all(this.planets.map(async (planet) => {
+      const map = await loadPlanet(planet.name as PlanetName);
+      const material = (planet.mesh.children[0] as THREE.Mesh).material as THREE.MeshLambertMaterial;
+      if (this.disposed) { map.dispose(); return; }
+      this.renderer.initTexture(map);
+      material.map?.dispose();
+      material.map = map;
+      material.color.setHex(0xffffff);
+      this.visualDirty = true;
+    })).catch(() => { /* A planet without its map is still a planet. */ });
   }
 
   buildShip() {
-    const hull = new THREE.MeshStandardMaterial({ map: this.hullTex, color: 0xe0ded6, metalness: 0.48, roughness: 0.52 });
-    const hullDark = new THREE.MeshStandardMaterial({ map: this.hullTex, color: 0x7d7b74, metalness: 0.58, roughness: 0.5 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x11151b, metalness: 0.8, roughness: 0.22 });
-    const glass = new THREE.MeshStandardMaterial({ color: 0x080a0c, metalness: 0.3, roughness: 0.14, emissive: 0x0a1420 });
-    const copper = new THREE.MeshStandardMaterial({ color: 0x8b5d3b, metalness: 0.7, roughness: 0.36 });
-    const parts = new PartSet();
+    const ranger = this.assets.models.ranger;
+    this.palette = this.buildPalette();
+    this.shipBody.add(new THREE.Mesh(ranger.geometry, materialsFor(ranger, this.palette)));
 
-    const plan = new THREE.Shape();
-    plan.moveTo(0, -0.66);
-    plan.lineTo(0.16, -0.46);
-    plan.lineTo(0.3, -0.2);
-    plan.lineTo(0.58, 0.13);
-    plan.lineTo(0.56, 0.32);
-    plan.lineTo(0.22, 0.28);
-    plan.lineTo(0.13, 0.4);
-    plan.lineTo(-0.13, 0.4);
-    plan.lineTo(-0.22, 0.28);
-    plan.lineTo(-0.56, 0.32);
-    plan.lineTo(-0.58, 0.13);
-    plan.lineTo(-0.3, -0.2);
-    plan.lineTo(-0.16, -0.46);
-    plan.closePath();
-    const shellGeo = new THREE.ExtrudeGeometry(plan, {
-      depth: 0.075,
-      bevelEnabled: true,
-      bevelSegments: 2,
-      bevelSize: 0.018,
-      bevelThickness: 0.015,
-      curveSegments: 1,
-    });
-    shellGeo.rotateX(Math.PI / 2);
-    shellGeo.translate(0, 0.04, 0);
-    this.shipBody.add(
-      new THREE.LineSegments(
-        new THREE.EdgesGeometry(shellGeo, 30),
-        new THREE.LineBasicMaterial({ color: 0x34363a, transparent: true, opacity: 0.5 })
-      )
-    );
-    parts.add(shellGeo, hull);
-
-    parts.add(new THREE.SphereGeometry(0.18, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.62), hullDark, mat([0, 0.068, -0.23], [0, 0, 0], [0.78, 0.42, 1.45]));
-    parts.add(new THREE.SphereGeometry(0.115, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.48), glass, mat([0, 0.105, -0.33], [0, 0, 0], [0.88, 0.35, 1.55]));
-    [-0.062, 0, 0.062].forEach((x) => parts.add(new THREE.BoxGeometry(0.008, 0.008, 0.19), hullDark, mat([x, 0.125, -0.34], [-0.12, 0, 0])));
-    parts.add(new THREE.BoxGeometry(0.18, 0.055, 0.22), hullDark, mat([0, 0.07, 0.1]));
-    parts.add(new THREE.BoxGeometry(0.34, 0.018, 0.66), dark, mat([0, -0.06, -0.02]));
-    parts.add(new THREE.BoxGeometry(0.39, 0.008, 0.035), copper, mat([0, 0.083, 0.24]));
-
-    [-1, 1].forEach((s) => {
-      parts.add(new THREE.BoxGeometry(0.22, 0.009, 0.22), s < 0 ? hullDark : hull, mat([0.31 * s, 0.068, 0.11], [0, -0.08 * s, 0]));
-      parts.add(new THREE.CapsuleGeometry(0.045, 0.22, 3, 10), hullDark, mat([0.25 * s, 0.02, 0.11], [Math.PI / 2, 0, 0]));
-      parts.add(new THREE.TorusGeometry(0.047, 0.006, 6, 18), copper, mat([0.25 * s, 0.02, 0.2], [Math.PI / 2, 0, 0]));
-      parts.add(new THREE.BoxGeometry(0.11, 0.008, 0.17), dark, mat([0.38 * s, -0.07, 0.13]));
-      parts.add(new THREE.CylinderGeometry(0.003, 0.003, 0.13, 5), hullDark, mat([0.18 * s, 0.14, 0.13], [0, 0, 0.34 * s]));
-    });
-
-    [-0.16, -0.055, 0.055, 0.16].forEach((x) => {
-      parts.add(new THREE.CylinderGeometry(0.032, 0.046, 0.13, 12), dark, mat([x, 0, 0.34], [Math.PI / 2, 0, 0]));
-      parts.add(new THREE.CylinderGeometry(0.028, 0.044, 0.05, 12, 1, true), copper, mat([x, 0, 0.43], [Math.PI / 2, 0, 0]));
-    });
-    parts.build(this.shipBody);
-
-    // Animated hardware stays separate from the merged hull.
+    // Animated hardware stays separate from the merged hull. Exhaust thins to nothing along its length; with
+    // additive blending, fading the vertex colour to black does that for free.
+    const plumeGeo = new THREE.ConeGeometry(0.035, 0.38, 18, 6, true);
+    const plumeY = plumeGeo.getAttribute("position");
+    const plumeFade = new Float32Array(plumeY.count * 3);
+    for (let i = 0; i < plumeY.count; i++) {
+      const k = Math.pow(THREE.MathUtils.clamp(0.5 - plumeY.getY(i) / 0.38, 0, 1), 2.2);
+      plumeFade.set([k * k, k * 0.95, k], i * 3);
+    }
+    plumeGeo.setAttribute("color", new THREE.BufferAttribute(plumeFade, 3));
     [-0.16, -0.055, 0.055, 0.16].forEach((x, i) => {
       const glow = new THREE.Sprite(
         new THREE.SpriteMaterial({ map: this.glowBlue, color: 0xbce8ff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })
@@ -547,8 +539,8 @@ export class Engine {
       this.shipBody.add(glow);
       this.engineGlows.push(glow);
       const plume = new THREE.Mesh(
-        new THREE.ConeGeometry(0.035, 0.38, 10, 1, true),
-        new THREE.MeshBasicMaterial({ color: 0x77caff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })
+        plumeGeo,
+        new THREE.MeshBasicMaterial({ vertexColors: true, color: 0x77caff, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false })
       );
       plume.rotation.x = Math.PI / 2;
       plume.position.set(x, 0, 0.63);
@@ -603,11 +595,11 @@ export class Engine {
     this.shipBody.add(this.shipStrobe);
 
     const decal = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.27, 0.068),
+      new THREE.PlaneGeometry(0.1, 0.025),
       new THREE.MeshBasicMaterial({ map: makeDecalTexture("RANGER", "LAZARUS 02"), transparent: true, depthWrite: false, toneMapped: false })
     );
-    decal.rotation.set(-Math.PI / 2, 0, 0.05);
-    decal.position.set(-0.3, 0.084, 0.08);
+    decal.rotation.set(-Math.PI / 2, 0, 0);
+    decal.position.set(0, 0.1375, -0.052);
     this.shipBody.add(decal);
 
     // Solar sail: a square of reflective film on two crossed booms, stowed until selected.
@@ -649,52 +641,19 @@ export class Engine {
   }
 
   buildEndurance() {
-    const hull = new THREE.MeshStandardMaterial({ map: this.hullTex, color: 0xd4d1c8, metalness: 0.5, roughness: 0.55 });
-    const dark = new THREE.MeshStandardMaterial({ color: 0x252a30, metalness: 0.72, roughness: 0.36 });
-    const blanket = new THREE.MeshStandardMaterial({ color: 0xa69b83, metalness: 0.25, roughness: 0.8 });
-    const solar = new THREE.MeshStandardMaterial({ color: 0x15283a, metalness: 0.72, roughness: 0.18, emissive: 0x07111d });
-    const parts = new PartSet();
+    // Twelve modules from three designs. Instancing draws each design's four copies in one go.
+    const { models } = this.assets;
     const R = 0.9;
-
-    parts.add(new THREE.TorusGeometry(1.02, 0.018, 5, 72), dark, mat([0, 0, 0], [Math.PI / 2, 0, 0]));
-    parts.add(new THREE.TorusGeometry(0.73, 0.014, 5, 72), dark, mat([0, 0, 0], [Math.PI / 2, 0, 0]));
-
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const rot: [number, number, number] = [0, -a + Math.PI / 2, 0];
-      const base: [number, number, number] = [Math.cos(a) * R, 0, Math.sin(a) * R];
-      const place = (dx: number, dy: number, dz: number): [number, number, number] => {
-        const c = Math.cos(-a + Math.PI / 2);
-        const s = Math.sin(-a + Math.PI / 2);
-        return [base[0] + dx * c + dz * s, base[1] + dy, base[2] - dx * s + dz * c];
-      };
-      parts.add(new THREE.BoxGeometry(0.37, 0.2, 0.24), i % 3 === 0 ? blanket : hull, mat(base, rot));
-      parts.add(new THREE.CylinderGeometry(0.1, 0.1, 0.03, 10), dark, mat(place(-0.2, 0, 0), [0, 0, Math.PI / 2]));
-      parts.add(new THREE.CylinderGeometry(0.1, 0.1, 0.03, 10), dark, mat(place(0.2, 0, 0), [0, 0, Math.PI / 2]));
-      parts.add(new THREE.BoxGeometry(0.24, 0.007, 0.045), dark, mat(place(0, 0.105, -0.07), rot));
-      parts.add(new THREE.BoxGeometry(0.24, 0.007, 0.045), dark, mat(place(0, 0.105, 0.07), rot));
-      if (i % 3 === 1) {
-        parts.add(new THREE.BoxGeometry(0.46, 0.012, 0.14), solar, mat(place(0, 0.18, 0), rot));
-        for (let p = -2; p <= 2; p++) parts.add(new THREE.BoxGeometry(0.004, 0.014, 0.14), dark, mat(place(p * 0.085, 0.185, 0), rot));
+    [models.habitat, models.engine, models.cargo].forEach((model, kind) => {
+      const ring = new THREE.InstancedMesh(model.geometry, materialsFor(model, this.palette), 4);
+      for (let i = 0; i < 4; i++) {
+        const a = ((i * 3 + kind) / 12) * Math.PI * 2;
+        _q1.setFromAxisAngle(_v1.set(0, 1, 0), Math.PI / 2 - a);
+        ring.setMatrixAt(i, _m1.compose(_v2.set(Math.cos(a) * R, 0, Math.sin(a) * R), _q1, _v3.set(1, 1, 1)));
       }
-      const a2 = a + Math.PI / 12;
-      parts.add(new THREE.BoxGeometry(0.09, 0.07, 0.25), dark, mat([Math.cos(a2) * R * 0.98, 0, Math.sin(a2) * R * 0.98], [0, -a2 + Math.PI / 2, 0]));
-    }
-
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2 + Math.PI / 12;
-      const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
-      const geo = new THREE.CylinderGeometry(0.014, 0.014, R * 0.84, 5);
-      const m = new THREE.Matrix4().compose(
-        dir.clone().multiplyScalar(R * 0.42),
-        new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir),
-        _scale.set(1, 1, 1)
-      );
-      parts.add(geo, dark, m);
-    }
-    parts.add(new THREE.CylinderGeometry(0.16, 0.16, 0.34, 14), hull);
-    parts.add(new THREE.CylinderGeometry(0.085, 0.115, 0.18, 14), dark, mat([0, 0.23, 0]));
-    parts.build(this.enduranceRing);
+      this.enduranceRing.add(ring);
+    });
+    this.enduranceRing.add(new THREE.Mesh(models.hub.geometry, materialsFor(models.hub, this.palette)));
 
     const dockLamp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowGold, color: 0xa9dcff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     dockLamp.position.y = 0.35;
@@ -728,38 +687,44 @@ export class Engine {
   }
 
   buildPlanets() {
-    type PDef = Omit<Planet, "mesh" | "surveyed"> & { tex: THREE.Texture; atm: number };
+    type PDef = Omit<Planet, "mesh" | "surveyed"> & { tint: number; rough: number; atm: number };
     const defs: PDef[] = [
       {
         name: "MILLER", r: 5.6, angle: 2.2, y: 2.2, speed: 0.05, radius: 0.35,
         line: "Miller's world. Those aren't mountains... they're waves.",
-        tex: makePlanetTexture([30, 70, 105], [210, 230, 240], 50, 7), atm: 0x7fb6ff,
+        tint: 0x2b4c5c, rough: 0.42, atm: 0x7fb6ff,
       },
       {
         name: "MANN", r: 28, angle: 4.1, y: -4, speed: 0.008, radius: 0.85,
         line: "Mann's world. Frozen clouds. Trust no one's data here.",
-        tex: makePlanetTexture([200, 210, 220], [120, 140, 165], 70, 31), atm: 0xdfefff,
+        tint: 0x9aa6b4, rough: 0.7, atm: 0xcfe4ff,
       },
       {
         name: "EDMUNDS", r: 36, angle: 0.9, y: 5, speed: 0.005, radius: 1.0,
         line: "Edmunds' world. Breathable. Plan B lives here.",
-        tex: makePlanetTexture([150, 110, 70], [220, 190, 140], 60, 99), atm: 0xffd6a0,
+        tint: 0x8a6c48, rough: 0.9, atm: 0xffd9b0,
       },
     ];
+    // A one-pixel stand-in keeps the shader program the same when the real map arrives.
+    const blank = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+    blank.needsUpdate = true;
     for (const d of defs) {
       const g = new THREE.Group();
-      g.add(new THREE.Mesh(new THREE.SphereGeometry(d.radius, 40, 26), new THREE.MeshStandardMaterial({ map: d.tex, roughness: 0.82, metalness: 0.05 })));
+      g.add(new THREE.Mesh(new THREE.SphereGeometry(d.radius, 48, 32), d.rough < 0.6
+        ? new THREE.MeshPhongMaterial({ map: blank.clone(), color: d.tint, specular: 0x4a4038, shininess: 38 }) // open water glints
+        : new THREE.MeshLambertMaterial({ map: blank.clone(), color: d.tint })));
       const atmo = new THREE.Mesh(
-        new THREE.SphereGeometry(d.radius * 1.12, 28, 18),
+        new THREE.SphereGeometry(d.radius * 1.028, 40, 26),
         new THREE.ShaderMaterial({
           uniforms: { uColor: { value: new THREE.Color(d.atm) } },
-          vertexShader: `varying vec3 vN; varying vec3 vV;
-            void main(){ vec4 mv = modelViewMatrix*vec4(position,1.0); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
-          fragmentShader: `uniform vec3 uColor; varying vec3 vN; varying vec3 vV;
-            void main(){ float f = pow(1.0 - abs(dot(vN, vV)), 3.0); gl_FragColor = vec4(uColor*f*1.6, f); }`,
+          // Air scatters disk light on the lit side only, brightest along the limb.
+          vertexShader: `varying vec3 vN; varying vec3 vV; varying vec3 vL;
+            void main(){ vec4 w = modelMatrix*vec4(position,1.0); vN = normalize(mat3(modelMatrix)*normal); vV = normalize(cameraPosition-w.xyz); vL = normalize(-modelMatrix[3].xyz); gl_Position = projectionMatrix*viewMatrix*w; }`,
+          fragmentShader: `uniform vec3 uColor; varying vec3 vN; varying vec3 vV; varying vec3 vL;
+            void main(){ vec3 n = normalize(vN); float c = max(dot(n, normalize(vV)), 0.0); float day = smoothstep(-0.25, 0.7, dot(n, vL));
+              float rim = pow(1.0 - c, 2.6) * smoothstep(0.0, 0.22, c); gl_FragColor = vec4(uColor * day * (rim * 1.7 + 0.05), 1.0); }`,
           transparent: true,
           blending: THREE.AdditiveBlending,
-          side: THREE.BackSide,
           depthWrite: false,
         })
       );
@@ -781,17 +746,12 @@ export class Engine {
     this.wormholeMat = new THREE.ShaderMaterial({
       vertexShader: wormholeVertex,
       fragmentShader: wormholeFragment,
-      uniforms: { uStars: { value: this.starTex }, uTime: { value: 0 } },
+      uniforms: { uSky: { value: this.assets.sky }, uTime: { value: 0 } },
     });
-    const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.78, 32, 20), this.wormholeMat);
+    const sphere = new THREE.Mesh(new THREE.SphereGeometry(0.78, 64, 40), this.wormholeMat);
     this.wormhole.add(sphere);
-    const rim = new THREE.Mesh(
-      new THREE.TorusGeometry(0.84, 0.03, 10, 64),
-      new THREE.MeshBasicMaterial({ color: 0x9fd8ff, transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, toneMapped: false })
-    );
-    this.wormhole.add(rim);
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowBlue, transparent: true, opacity: 0.55, depthWrite: false, blending: THREE.AdditiveBlending }));
-    halo.scale.setScalar(3.4);
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowBlue, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending }));
+    halo.scale.setScalar(2.9);
     this.wormhole.add(halo);
     this.wormholePos.set(Math.cos(1.9) * 30, 2.2, Math.sin(1.9) * 30);
     this.wormhole.position.copy(this.wormholePos);
@@ -799,10 +759,10 @@ export class Engine {
   }
 
   buildOrbs() {
-    const quantaGeo = new THREE.IcosahedronGeometry(0.13, 0);
+    const quantaGeo = new THREE.OctahedronGeometry(0.06, 0);
     this.quantaMesh = new THREE.InstancedMesh(
       quantaGeo,
-      new THREE.MeshBasicMaterial({ color: 0xffc27a, wireframe: true, transparent: true, opacity: 0.95, toneMapped: false }),
+      new THREE.MeshStandardMaterial({ color: 0xffd9a0, metalness: 0.6, roughness: 0.15, emissive: 0xff8a2c, emissiveIntensity: 0.9 }),
       QUANTA_COUNT
     );
     this.quantaMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1147,7 +1107,7 @@ export class Engine {
     } else if (!this.disposed) {
       this.last = performance.now();
       this.audio.setSuspended(this.paused);
-      this.raf = requestAnimationFrame(this.loop);
+      if (this.started) this.raf = requestAnimationFrame(this.loop);
     }
   };
   setTouchThrust(v: boolean) {
@@ -1364,12 +1324,12 @@ export class Engine {
 
   setQuality(mode: QualityMode) {
     this.qualityMode = mode;
-    this.renderScale = mode === "eco" ? 0.4 : mode === "cinematic" ? 0.85 : 0.56;
-    this.targetPixels = mode === "eco" ? 360000 : mode === "cinematic" ? 1400000 : 750000;
-    this.quality = mode === "eco" ? 0.65 : 1;
+    this.renderScale = mode === "eco" ? 0.5 : 1;
+    this.targetPixels = mode === "eco" ? 500000 : mode === "cinematic" ? 4200000 : 2600000;
+    const ceiling = mode === "eco" ? (this.touchDevice ? 1.25 : 1) : mode === "cinematic" ? 2 : this.touchDevice ? 1.5 : 1.75;
+    this.stableWindows = 0;
+    this.applyPixelRatio(Math.min(window.devicePixelRatio, ceiling));
     this.dust.geometry.setDrawRange(0, mode === "eco" ? 800 : 2200);
-    this.resizeTarget();
-    this.visualDirty = true;
     if (this.mode === "play") this.publishHud();
   }
 
@@ -1526,7 +1486,8 @@ export class Engine {
   resize = () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    this.renderer.setSize(w, h, false);
+    const size = this.renderer.getSize(_size);
+    if (size.x !== w || size.y !== h) this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.compMat.uniforms.uAspect.value = w / h;
@@ -1540,12 +1501,22 @@ export class Engine {
     const cap = Math.min(1, Math.sqrt(this.targetPixels / (rawW * rawH)));
     const w = Math.max(2, Math.round(rawW * cap));
     const h = Math.max(2, Math.round(rawH * cap));
-    if (this.bhTarget.width !== w || this.bhTarget.height !== h) this.bhTarget.setSize(w, h);
+    if (this.bhTarget.width !== w || this.bhTarget.height !== h) {
+      this.bhTarget.setSize(w, h);
+      this.fx.setSize(w, h);
+    }
     this.visualDirty = true;
   }
 
-  /** Keeps the frame budget near 60fps by trading lensing resolution and integration steps. */
+  applyPixelRatio(ratio: number) {
+    this.pixelRatio = ratio;
+    if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio); // also resizes the canvas
+    this.resizeTarget();
+  }
+
+  /** Holds 60 fps by trading resolution: first the background's, then the whole frame's. */
   governQuality(dt: number) {
+    if (dt > 0.25) return; // a hitch or a return from the background says nothing about the GPU
     this.frameAcc += dt;
     this.frameCount++;
     if (this.frameAcc < 0.9) return;
@@ -1554,22 +1525,17 @@ export class Engine {
     this.frameAcc = 0;
     this.frameCount = 0;
     if (this.qualityMode !== "auto") return;
-    const before = this.renderScale;
     if (avg > 0.02) {
+      this.stableWindows = -4; // wait longer before trying a level that has just proved too much
+      if (this.renderScale > 0.4) {
+        this.renderScale = Math.max(0.4, this.renderScale - (avg > 0.033 ? 0.25 : 0.12));
+        this.resizeTarget();
+      } else if (this.pixelRatio > 1) this.applyPixelRatio(Math.max(1, this.pixelRatio - 0.25));
+    } else if (avg < 0.0175 && ++this.stableWindows >= 3 && this.renderScale < 1) {
       this.stableWindows = 0;
-      this.renderScale = Math.max(0.3, this.renderScale - 0.06);
-      this.quality = Math.max(0.6, this.quality - 0.07);
-    } else if (avg < 0.0175 && ++this.stableWindows >= 3) {
-      this.stableWindows = 0;
-      this.renderScale = Math.min(0.78, this.renderScale + 0.035);
-      this.quality = Math.min(1, this.quality + 0.06);
-    }
-    if (this.fps < 40 && this.renderer.getPixelRatio() > 1) {
-      this.renderer.setPixelRatio(1);
-      this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+      this.renderScale = Math.min(1, this.renderScale + 0.06);
       this.resizeTarget();
     }
-    if (before !== this.renderScale) this.resizeTarget();
   }
 
   loop = () => {
@@ -1577,20 +1543,15 @@ export class Engine {
     this.raf = requestAnimationFrame(this.loop);
     const now = performance.now();
     const rawDt = Math.max(0.001, (now - this.last) / 1000);
-    let dt = Math.min(0.05, rawDt);
+    const dt = Math.min(0.05, rawDt);
     this.last = now;
     if (this.hidden) return;
     if (this.paused && !this.visualDirty) return;
-    if (this.mode !== "play" && !this.paused) {
-      this.cinematicTimer += rawDt;
-      if (this.cinematicTimer < 1 / 30 && !this.visualDirty) return;
-      dt = Math.min(0.07, this.cinematicTimer);
-      this.cinematicTimer = 0;
-    } else if (!this.paused) this.governQuality(rawDt);
+    if (!this.paused) this.governQuality(rawDt);
     this.visualDirty = false;
     if (!this.paused) this.time += dt;
 
-    this.compMat.uniforms.uFade.value = Math.min(1, this.compMat.uniforms.uFade.value + dt * 0.35);
+    this.compMat.uniforms.uFade.value = Math.min(1, this.compMat.uniforms.uFade.value + dt * 0.8);
 
     if (this.mode === "intro" || this.mode === "outro") this.updateCinematic(dt);
     else if (this.mode === "play" && !this.paused) this.updatePlay(dt);
@@ -1607,17 +1568,25 @@ export class Engine {
       u.uTanHalfFov.value = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
       u.uAspect.value = this.camera.aspect;
       const camR = this.camera.position.length();
-      u.uSteps.value = THREE.MathUtils.clamp((260 - camR * 2.2) * this.quality, 110, 280);
+      this.geodesics.solve(camR);
+      u.uCritical.value = this.geodesics.criticalAngle;
+      // Close in, the shadow covers half the sky and nothing can be behind it that matters.
+      this.shadowMask.visible = camR > 3.5;
+      if (this.shadowMask.visible) {
+        this.shadowMask.quaternion.copy(this.camera.quaternion);
+        this.shadowMask.lookAt(this.camera.position);
+        this.shadowMask.scale.setScalar(camR * Math.tan(this.geodesics.criticalAngle) * 0.985);
+      }
+      this.aimEnvironment(this.mode === "play" || this.mode === "debrief" ? this.pos : this.endurance.position);
 
       this.renderer.setRenderTarget(this.bhTarget);
-      this.renderer.clear();
       this.renderer.render(this.bgScene, this.quadCam);
-      this.renderer.setRenderTarget(null);
+      this.fx.renderGlow(this.bhTarget);
 
       this.compMat.uniforms.uTime.value = this.time;
       this.compMat.uniforms.uWarp.value = this.warp;
       this.renderer.render(this.compScene, this.quadCam);
-    this.renderer.clearDepth();
+      this.renderer.clearDepth();
       this.renderer.render(this.scene, this.camera);
     } else {
       this.renderer.clear();
@@ -1653,6 +1622,10 @@ export class Engine {
     });
 
     const playing = this.mode === "play";
+    // Pickups belong to a flight; the title shot is just the hole, the ships and the worlds.
+    const flying = playing || this.mode === "debrief";
+    this.quantaMesh.visible = this.cellMesh.visible = this.quantaGlow.visible = this.cellGlow.visible = flying;
+    for (const ring of this.dockingRings) ring.visible = flying;
     this.shipStrobe.visible = playing;
     if (playing) {
       const s = this.time % 1.8 < 0.055 || (this.time + 0.12) % 1.8 < 0.04;
@@ -2408,10 +2381,10 @@ export class Engine {
     this.markerHole.remove();
     this.markerTarget.remove();
     this.hazards.dispose();
-    if (this.audio.ctx && this.audio.ctx.state !== "closed") void this.audio.ctx.close().catch(() => {});
+    this.audio.dispose();
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
-    const textures = new Set<THREE.Texture>([this.starTex, this.diskTex, this.hullTex, this.glowGold, this.glowBlue]);
+    const textures = new Set<THREE.Texture>([this.assets.sky, this.assets.hull, this.glowGold, this.glowBlue]);
     for (const scene of [this.scene, this.bgScene, this.compScene, this.tessScene]) {
       scene.traverse((object) => {
         const mesh = object as THREE.Mesh;
@@ -2429,6 +2402,10 @@ export class Engine {
     materials.forEach((material) => material.dispose());
     textures.forEach((texture) => texture.dispose());
     this.bhTarget.dispose();
+    this.disk.dispose();
+    this.environment.dispose();
+    this.geodesics.dispose();
+    this.fx.dispose();
     this.renderer.renderLists.dispose();
     this.renderer.dispose();
   }

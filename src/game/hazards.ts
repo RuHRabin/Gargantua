@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { Model } from "./models";
 
 /**
  * Debris field: rocky asteroids and icy comets that sweep through the Ranger's
@@ -67,21 +68,6 @@ const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
 const _s = new THREE.Vector3();
 
-/** Lumpy rock silhouette: displace an icosahedron once, then instance it. */
-function rockGeometry() {
-  const geo = new THREE.IcosahedronGeometry(0.3, 1);
-  const pos = geo.getAttribute("position") as THREE.BufferAttribute;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    const n = 0.72 + 0.56 * Math.abs(Math.sin(x * 7.3) * Math.cos(y * 5.1) * Math.sin(z * 6.7));
-    pos.setXYZ(i, x * n, y * n * 0.88, z * n);
-  }
-  geo.computeVertexNormals();
-  return geo;
-}
-
 export class HazardField {
   scene: THREE.Scene;
   asteroids: Hazard[] = [];
@@ -107,17 +93,17 @@ export class HazardField {
   private waves = new Map<number, { remaining: number; hit: boolean }>();
   enabled = false;
 
-  constructor(scene: THREE.Scene, glowGold: THREE.Texture, glowBlue: THREE.Texture) {
+  constructor(scene: THREE.Scene, rock: Model, glowGold: THREE.Texture, glowBlue: THREE.Texture) {
     this.scene = scene;
 
     this.asteroidMesh = new THREE.InstancedMesh(
-      rockGeometry(),
-      new THREE.MeshStandardMaterial({ color: 0x7d7064, roughness: 0.94, metalness: 0.08, flatShading: true }),
+      rock.geometry,
+      new THREE.MeshLambertMaterial({ color: 0x6f6459, vertexColors: true }),
       MAX_ASTEROIDS
     );
     this.cometMesh = new THREE.InstancedMesh(
-      new THREE.IcosahedronGeometry(0.22, 1),
-      new THREE.MeshStandardMaterial({ color: 0xcfe9f5, roughness: 0.55, metalness: 0.05, emissive: 0x2d556b, emissiveIntensity: 1.1 }),
+      rock.geometry,
+      new THREE.MeshStandardMaterial({ color: 0xcfe9f5, roughness: 0.42, metalness: 0, vertexColors: true, emissive: 0x2d556b, emissiveIntensity: 0.6 }),
       MAX_COMETS
     );
     for (const mesh of [this.asteroidMesh, this.cometMesh]) {
@@ -409,7 +395,7 @@ export class HazardField {
         }
 
         _q.setFromEuler(h.rot);
-        _s.setScalar(h.radius / 0.3);
+        _s.setScalar(h.radius / 0.3 * (isComet ? 0.75 : 1));
         _m.compose(h.pos, _q, _s);
         if (isComet) {
           this.cometMesh.setMatrixAt(cometCount++, _m);
